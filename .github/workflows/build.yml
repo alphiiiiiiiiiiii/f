@@ -1,0 +1,62 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Works two ways: project files committed normally, OR just a DualPlayer.zip
+      # uploaded to the repo root (this step unpacks it).
+      - name: Find project (unzip if uploaded as a .zip)
+        run: |
+          if [ -f settings.gradle.kts ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          else
+            ZIP=$(ls -1 *.zip 2>/dev/null | head -n 1)
+            if [ -z "$ZIP" ]; then
+              echo "No project files or .zip found in the repo root"
+              exit 1
+            fi
+            mkdir -p project
+            unzip -q -o "$ZIP" -d project
+            SETTINGS=$(find project -name settings.gradle.kts | head -n 1)
+            echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk DualPlayer.apk
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DualPlayer-apk
+          path: ${{ env.PROJECT_DIR }}/DualPlayer.apk
+
+      # Direct-download APK on the repo's Releases page (easiest on a phone).
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          files: ${{ env.PROJECT_DIR }}/DualPlayer.apk
